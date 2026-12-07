@@ -301,13 +301,15 @@ jobs:
           gh release upload $tag 'dist\pdf2md.exe' 'dist\pdf2md-Setup.exe' 'dist\pdf2md-portable.zip' 'SHA256SUMS.txt' --clobber
 
   # ------------------------------------------------------------ ماك
-  # يبني نسخة .app على macos runners ( arm64 و x64 )، ويوقّعها توقيعاً ذاتياً (بلا حساب Apple)،
-  # ثم ينشر DMG و zip على الإصدار نفسه. يعمل بعد بناء ويندوز حتى يكون الإصدار موجوداً.
+  # يبني نسخة .app على macos runners ( arm64 و x64 )، ثم يوقّعها وينشر DMG و zip على الإصدار نفسه.
+  # التوقيع: شهادة Apple Developer ID + notarization إن وُجدت أسرارها، وإلا توقيع ذاتي (ad-hoc)
+  # بلا حساب Apple — تماماً كمنطق SignPath في ويندوز: البناء لا يتعطّل، والنتيجة تتغيّر وحدها
+  # لحظة إضافة الأسرار. يعمل بعد بناء ويندوز حتى يكون الإصدار موجوداً.
   build-macos:
     name: Build on macOS (${{ matrix.arch }})
     needs: build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -348,8 +350,96 @@ jobs:
       - name: Build the app bundle
         run: python -m PyInstaller pdf2md.spec --noconfirm --clean
 
+      # ------------------------------------------------------------ توقيع Apple
+      # الأسرار كلها اختيارية: بدونها يعمل البناء بتوقيع ذاتي وينشر كالمعتاد.
+      - name: Check Apple signing configuration
+        id: apple
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$MACOS_SIGN_IDENTITY" ]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+            echo "توقيع Apple مفعّل: $MACOS_SIGN_IDENTITY"
+          else
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo "توقيع Apple غير مفعّل (السر APPLE_SIGNING_IDENTITY ناقص) — توقيع ذاتي."
+          fi
+
+      - name: Prepare Apple credentials
+        if: steps.apple.outputs.enabled == 'true'
+        env:
+          APPLE_DEVELOPER_ID_CERT_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_BASE64 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$APPLE_DEVELOPER_ID_CERT_BASE64" ]; then
+            echo "::error::السر APPLE_DEVELOPER_ID_CERT_BASE64 ناقص — شهادة Developer ID بصيغة base64 لملف .p12"
+            exit 1
+          fi
+
+          # keychain مؤقت خاص بالبناء: لا نلمس keychain المشغّل ولا نترك شهادة بعد انتهاء المهمة.
+          KEYCHAIN="$RUNNER_TEMP/pdf2md-build.keychain"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$APPLE_DEVELOPER_ID_CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/developer-id.p12" \
+            -P "$APPLE_DEVELOPER_ID_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          # بدون هذا السطر يرفض codesign استعمال المفتاح على مشغّل بلا واجهة.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          echo "KEYCHAIN_PATH=$KEYCHAIN" >> "$GITHUB_ENV"
+
+          if [ -n "$APPLE_API_KEY_BASE64" ]; then
+            if [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER_ID" ]; then
+              echo "::error::مفتاح API موجود لكن APPLE_API_KEY_ID أو APPLE_API_ISSUER_ID ناقص"
+              exit 1
+            fi
+            echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+            {
+              echo "NOTARY_KEY=$RUNNER_TEMP/AuthKey.p8"
+              echo "NOTARY_KEY_ID=$APPLE_API_KEY_ID"
+              echo "NOTARY_ISSUER_ID=$APPLE_API_ISSUER_ID"
+            } >> "$GITHUB_ENV"
+            echo "التوثيق: مفتاح App Store Connect API"
+          elif [ -n "$APPLE_ID" ]; then
+            if [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+              echo "::error::حساب Apple ID موجود لكن APPLE_APP_SPECIFIC_PASSWORD أو APPLE_TEAM_ID ناقص"
+              exit 1
+            fi
+            {
+              echo "NOTARY_APPLE_ID=$APPLE_ID"
+              echo "NOTARY_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+              echo "NOTARY_TEAM_ID=$APPLE_TEAM_ID"
+            } >> "$GITHUB_ENV"
+            echo "التوثيق: حساب Apple ID"
+          else
+            echo "::error::لا توجد بيانات توثيق: أضف مفتاح App Store Connect API أو حساب Apple ID"
+            exit 1
+          fi
+
       - name: Sign and package (DMG + zip)
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: bash installer/make_dmg.sh ${{ matrix.arch }}
+
+      - name: Read the signing status
+        id: signing
+        run: |
+          status="$(cat dist/macos-signing-status.txt 2>/dev/null || echo adhoc)"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "حالة التوقيع: $status"
 
       - name: Compute SHA256
         run: |
@@ -366,6 +456,7 @@ jobs:
             dist/pdf2md-macos-${{ matrix.arch }}.dmg
             dist/pdf2md-macos-${{ matrix.arch }}.zip
             dist/SHA256SUMS-macos-${{ matrix.arch }}.txt
+            dist/macos-signing-status.txt
           retention-days: 30
 
       - name: Publish to the release
@@ -379,8 +470,31 @@ jobs:
             "dist/SHA256SUMS-macos-${{ matrix.arch }}.txt" --clobber
 
       # وصف نسخة ماك في صفحة الإصدار — مرة واحدة (arm64) حتى لا يتسابق العمودان.
-      - name: Describe the macOS build in the release notes
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.arch == 'arm64'
+      # النص يتبع حالة التوقيع الفعلية: النسخة الموثّقة تفتح مباشرة، والذاتية تحتاج خطوة يدوية.
+      - name: Describe the notarized macOS build in the release notes
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.arch == 'arm64' && steps.signing.outputs.status == 'notarized'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          note=$(cat <<'EOF'
+
+          ### تشغيل البرنامج على ماك
+
+          - اسحب التطبيق إلى مجلّد Applications. النسخة **موقّعة بشهادة Apple Developer ID وموثّقة (notarized) من Apple**، فتفتح بالضغط المزدوج كأي تطبيق آخر — بلا خطوة «فتح» بالزر الأيمن وبلا أمر `xattr`.
+          - بصمة SHA256 في `SHA256SUMS-macos-arm64.txt` و `SHA256SUMS-macos-x64.txt`.
+          - الوضع السحابي فقط في نسخة ماك (Gemini / OpenAI / OCR.space)؛ المحرّكات المحلية متاحة على ويندوز.
+          EOF
+          )
+          body="$(gh release view "${{ github.ref_name }}" --json body --jq .body)"
+          if printf '%s' "$body" | grep -q "نسخة ماك"; then
+            echo "وصف نسخة ماك موجود في الملاحظات مسبقاً — لا داعي لتكراره."
+          else
+            printf '%s\n%s\n' "$body" "$note" > /tmp/notes.md
+            gh release edit "${{ github.ref_name }}" --notes-file /tmp/notes.md
+          fi
+
+      - name: Describe the ad-hoc macOS build in the release notes
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.arch == 'arm64' && steps.signing.outputs.status != 'notarized'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -409,3 +523,11 @@ jobs:
         run: |
           echo "::error::اختبارات macOS فشلت — الملفات نُشرت رغم ذلك. راجع سجل الخطوة أعلاه."
           exit 1
+
+      # الشهادة لا تبقى على المشغّل بعد انتهاء المهمة.
+      - name: Remove the temporary keychain
+        if: always() && steps.apple.outputs.enabled == 'true'
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi

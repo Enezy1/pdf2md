@@ -72,7 +72,7 @@ Get-AuthenticodeSignature .\pdf2md.exe | Format-List Status, SignerCertificate
 
 ## نسخة ماك — وضع مختلف تماماً
 
-macOS لا يعرف «توقيع غير معروف» كما في ويندوز: هو **يمنع تشغيل التطبيق أصلاً** إذا كان محمّلاً من الإنترنت ولموقّع. لذلكSignerالة Apple (Developer ID) ليست رفاهية هنا بل شرط تشغيل مريح.
+macOS لا يعرف «توقيع غير معروف» كما في ويندوز: هو **يمنع تشغيل التطبيق أصلاً** إذا كان محمّلاً من الإنترنت ولموقّع. لذلك شهادة Apple (Developer ID) ليست رفاهية هنا بل شرط تشغيل مريح.
 
 | | ويندوز | ماك |
 |---|---|---|
@@ -93,13 +93,61 @@ shasum -a 256 pdf2md-macos-arm64.dmg
 
 وملاحظات الإصدار تشرح خطوتَي الفتح اليدوي.
 
-### إن أردت notarization لاحقاً
+### التوقيع الرسمي (Developer ID) + notarization
 
-1. اشترك في [Apple Developer Program](https://developer.apple.com/programs/) (99$ سنوياً) وأنشئ **Developer ID Application** certificate.
-2. أضف إلى CI خطي `codesign --options runtime --timestamp --sign "<Developer ID Application: …>"` ثم `xcrun notarytool submit` و`stapler staple`.
-3. احفظ المفتاح في ** secrets** في المستودع (لا في الكود)، تماماً كما مع SignPath.
+**منفَّذ في خط الإنتاج**، لكنه لا يعمل إلا بعد إضافة الأسرار — تماماً كمنطق SignPath في ويندوز: البناء لا يتعطّل بدونها، والنتيجة تتغيّر وحدها لحظة إضافتها.
 
-حتى ذلك الحين، التوقيع الذاتي + تعليمات الفتح اليدوي في صفحة الإصدار تكفي لبرنامج شخصي.
+ما يفعله `installer/make_dmg.sh` حين يجد `MACOS_SIGN_IDENTITY`:
+
+1. يتأكد أن الشهادة موجودة في keychain المشغّل.
+2. يوقّع **كل** ملف Mach-O داخل الحزمة (من الأعمق إلى الخارج) بـ `--options runtime --timestamp`. لا يُستعمل `--deep`: هو لا يمرّر Hardened Runtime لكل ملف، و notarization يرفض الحزمة إن بقي ملف واحد بلا توقيع.
+3. يوقّع الحزمة نفسها مع `installer/entitlements.plist`.
+4. يبني zip ويرسله إلى `xcrun notarytool submit --wait`، ثم `stapler staple` على الحزمة — فتُفتح بلا إنترنت.
+5. يبني الـ DMG من الحزمة الموثّقة، يوقّعه، يوثّقه، ويثبّت التذكرة عليه.
+6. يعيد بناء الـ zip من الحزمة الموثّقة، ويكتب `dist/macos-signing-status.txt` (`notarized` أو `adhoc`) — يقرأه خط الإنتاج ليكتب في ملاحظات الإصدار التعليمات المناسبة.
+
+بلا `MACOS_SIGN_IDENTITY` يعود السكربت إلى التوقيع الذاتي (السلوك السابق) بلا أي تغيير.
+
+#### الأسرار المطلوبة (في المستودع: Settings ← Secrets and variables ← Actions)
+
+| السر | ما هو |
+|---|---|
+| `APPLE_SIGNING_IDENTITY` | اسم الشهادة كما في keychain: `Developer ID Application: <الاسم> (<TEAMID>)` |
+| `APPLE_DEVELOPER_ID_CERT_BASE64` | شهادة **Developer ID Application** مصدَّرة `.p12` ثم base64 |
+| `APPLE_DEVELOPER_ID_CERT_PASSWORD` | كلمة مرور ملف الـ `.p12` |
+
+وللتوثيق أحد الشكلين:
+
+| السر | ما هو |
+|---|---|
+| `APPLE_API_KEY_BASE64` | مفتاح App Store Connect API (`.p8`) بصيغة base64 — **المفضّل** |
+| `APPLE_API_KEY_ID` | Key ID |
+| `APPLE_API_ISSUER_ID` | Issuer ID |
+| `APPLE_ID` | بديل: بريد حساب Apple |
+| `APPLE_APP_SPECIFIC_PASSWORD` | بديل: كلمة مرور خاصة بالتطبيق (من appleid.apple.com) |
+| `APPLE_TEAM_ID` | بديل: معرّف الفريق |
+
+الشهادة تُستورد في keychain مؤقت على المشغّل وتُحذف في آخر خطوة من المهمة، ولا تُكتب في أي ملف منشور.
+
+#### ما يبقى على صاحب الحساب (مرة واحدة)
+
+1. في [developer.apple.com/account](https://developer.apple.com/account/resources/certificates/list) ← Certificates ← `+` ← **Developer ID Application**. الشهادة تُنشأ بطلب CSR من Keychain Access على الماك، ثم تُنزَّل وتُثبَّت.
+2. من Keychain Access: الشهادة ← Export → `.p12` مع كلمة مرور، ثم:
+   ```bash
+   base64 -i DeveloperID.p12 | pbcopy
+   ```
+3. (للتوثيق) في App Store Connect ← Users and Access ← Integrations ← Keys: أنشئ مفتاح API بصلاحية **Developer**، واحفظ `AuthKey_XXXX.p8` و Key ID و Issuer ID.
+
+#### التحقق من التوقيع بعد تفعيله
+
+```bash
+codesign -dv --entitlements - /Applications/pdf2md.app   # يعرض الشهادة والصلاحيات
+spctl -a -vvv /Applications/pdf2md.app                   # المتوقع: accepted, source=Notarized Developer ID
+```
+
+### Mac App Store
+
+التوزيع خارج المتجر (Developer ID) هو المسار المعتمد لهذا البرنامج. الرفع على **Mac App Store** يحتاج نسخة أخرى منه: المتجر يشترط sandbox، والبرنامج ينزّل ويشغّل كوداً خارجياً (llama.cpp ونماذج ومحرك PaddleOCR) وهو ما تمنعه Apple صراحةً (Guideline 2.4.5(iv)).
 
 ## قواعد البناء
 

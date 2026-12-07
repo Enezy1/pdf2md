@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  صلاحيات نسخة ماك الموقّعة بشهادة Developer ID (توزيع خارج Mac App Store).
+
+  لا يوجد هنا sandbox: التطبيق يقرأ ويكتب في مسارات يختارها المستخدم (ملف PDF ومجلّده)،
+  والـ sandbox كان سيمنع كتابة ملف Markdown جنب الملف الأصلي. التوزيع خارج المتجر لا يشترطه.
+
+  Hardened Runtime (الذي يشترطه notarization) مفعَّل من سطر codesign، وهذه المفاتيح استثناءات له:
+-->
+<plist version="1.0">
+<dict>
+  <!--
+    PyInstaller يضع عشرات الملفات التنفيذية والمكتبات داخل الحزمة، ومنها ما يُحمَّل وقت التشغيل
+    (محركات OCR المحلية و llama.cpp تُنزَّل لاحقاً خارج الحزمة). بدون هذا المفتاح يرفض النظام
+    تحميل أي مكتبة غير موقّعة بنفس الشهادة، فينهار البرنامج عند أول استعمال لها.
+  -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>

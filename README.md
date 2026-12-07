@@ -46,11 +46,13 @@
 
 **كيف أعرف نوع معالج ماك؟** اضغط `Command` + المسافة واكتب `About This Mac`: إن كتب «Apple M1/M2/M3/M4» فأنت على **Apple Silicon** (arm64)، وإن كتب «Intel» فأنت على نسخة **Intel** (x64).
 
-**بعد تنزيل نسخة ماك:** macOS يمنع تشغيل التطبيق أول مرة لأنه غير موقّع من Apple — اضغط بالزر الأيمن على التطبيق ثم **فتح**، أو من الطرفية:
+**بعد تنزيل نسخة ماك:** إن كانت النسخة منشورة بلا توقيع Apple Developer، macOS يحجبها عند أول فتح — اضغط بالزر الأيمن على التطبيق ثم **فتح**، أو من الطرفية:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/pdf2md.app
 ```
+
+والنسخ الموقّعة بشهادة Apple Developer ID والموثّقة (notarized) تفتح بالضغط المزدوج بلا هذه الخطوة.
 
 التفاصيل كاملة في [نسخة ماك](#نسخة-ماك).
 
@@ -96,7 +98,7 @@ xattr -dr com.apple.quarantine /Applications/pdf2md.app
 
 ### macOS سيمنع الفتح أول مرة — وهذا طبيعي
 
-النسخة **بدون توقيع Apple Developer** (التوقيع من Apple يكلّف 99$ سنوياً)، وmacOS يمنع تشغيل أي تطبيق محمّل من الإنترنت لموقّع معروف. لذلك عند أول تشغيل:
+الإصدارات المنشورة حتى الآن **بدون توقيع Apple Developer**، وmacOS يمنع تشغيل أي تطبيق محمّل من الإنترنت لموقّع معروف. لذلك عند أول تشغيل:
 
 1. **اضغط بالزر الأيمن على التطبيق ← فتح** (Open). بعدها يفتح طبيعياً في كل مرة.
 2. أو من الطرفية:
@@ -104,6 +106,8 @@ xattr -dr com.apple.quarantine /Applications/pdf2md.app
    ```bash
    xattr -dr com.apple.quarantine /Applications/pdf2md.app
    ```
+
+خط الإنتاج يدعم الآن التوقيع الرسمي (**Developer ID + notarization**): بعد إضافة شهادة Apple كأسرار في المستودع، تصبح كل الإصدارات الجديدة موقّعة وموثّقة، وتفتح بالضغط المزدوج بلا هذه الخطوة. التفاصيل في [سياسة التوقيع الرقمي](docs/CODE_SIGNING.md).
 
 ### التحقق من سلامة الملف
 
@@ -148,6 +152,16 @@ python main.py --selftest
 pip install pyinstaller
 python -m PyInstaller pdf2md.spec --noconfirm   # ينتج dist/pdf2md.app
 bash installer/make_dmg.sh arm64                 # يوقّع ذاتياً ويصنع DMG و zip
+```
+
+وللتوقيع الرسمي محلياً على ماك (بعد تثبيت شهادة Developer ID في keychain):
+
+```bash
+export MACOS_SIGN_IDENTITY="Developer ID Application: <الاسم> (<TEAMID>)"
+export NOTARY_KEY=~/Downloads/AuthKey_XXXX.p8
+export NOTARY_KEY_ID=XXXX
+export NOTARY_ISSUER_ID=xxxx-xxxx-xxxx
+bash installer/make_dmg.sh arm64                 # توقيع + notarization + DMG و zip
 ```
 
 ---
