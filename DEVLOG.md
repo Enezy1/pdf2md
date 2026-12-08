@@ -719,3 +719,12 @@ Paddle على نفس الصفحات: أسقط "13" و"17" من التاريخي�
   - `docs/CODE_SIGNING.md` و `README.md`: خطوات إنشاء الشهادة، قائمة الأسرار، وأوامر التحقق.
 - **ما لم يُجرَّب**: لا شهادة بعد ولا جهاز ماك — لم يُشغَّل `make_dmg.sh` ولا أي خطوة notarization. الفحص كان على الصياغة فقط: `bash -n` للسكربتات الستة المضمّنة، وتحليل YAML.
 - **المطلوب من صاحب الحساب**: شهادة Developer ID Application مصدَّرة `.p12`، ومفتاح App Store Connect API (أو Apple ID بكلمة مرور خاصة بالتطبيق)، وإضافتها كأسرار في المستودع. بعدها أي وسم `v*` يخرج موقّعاً وموثّقاً بلا تعديل كود.
+
+## 2026-12-08 — الإصدار v1.0.8: أول نسخة ماك موقّعة وموثّقة من Apple
+- **الشهادة**: `Developer ID Application: CLICK TECHNOLOGY GENERAL TRADING CO. WLL (9HR4RWGUUG)`، صالحة حتى 2028-01-07. أُنشئت من CSR وُلِّد محلياً (RSA 2048 / sha256) ورُفع على بوابة Apple.
+- **الـ p12**: صُدِّر بـ `-keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1` (صيغة OpenSSL 3 الافتراضية AES يرفضها `security import` على الماك)، ومعه الشهادة الوسيطة Developer ID G2 — شهادات Apple لا تحمل رابط AIA، والرابط القديم `DeveloperIDG2.cer` صار 404، فالعنوان الصحيح `DeveloperIDG2CA.cer`. تحقّق السلسلة: `developer-id.pem: OK`.
+- **التوثيق**: مفتاح App Store Connect API (Key `G77W8MQBTF`، دور ADMIN) مسحوب من جلسة EAS المحفوظة — المشروع لا يخزّن ملف `.p8` على القرص.
+- **التحقق على المشغّل** (تشغيل يدوي `47940418513`، 15 دقيقة): المهمّات الثلاث نجحت. العمودان arm64 و x64: `notarytool` → `Accepted`، `stapler` نجح على الحزمة والـ DMG، و Gatekeeper: `accepted` · `source=Notarized Developer ID` · `حالة التوقيع: notarized`.
+- **الأسرار**: الستة مرفوعة على المستودع (`APPLE_SIGNING_IDENTITY`، `APPLE_DEVELOPER_ID_CERT_BASE64`، `APPLE_DEVELOPER_ID_CERT_PASSWORD`، `APPLE_API_KEY_ID`، `APPLE_API_ISSUER_ID`، `APPLE_API_KEY_BASE64`).
+- **ما تغيّر في هذا الإصدار**: `__version__` و `installer/pdf2md.iss` ← 1.0.8، و`README.md` يصف نسخة الماك كموقّعة وموثّقة (مع إبقاء تعليمات الفتح اليدوي للإصدارات الأقدم). `docs/CODE_SIGNING.md` ما زال يصف حالة ماك القديمة ولم يُحدَّث.
+- **ما لم يُجرَّب**: فتح النسخة على جهاز ماك حقيقي — التحقق كان من سجلّ المشغّل (Gatekeeper و stapler) فقط.

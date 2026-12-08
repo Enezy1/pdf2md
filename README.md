@@ -46,13 +46,7 @@
 
 **كيف أعرف نوع معالج ماك؟** اضغط `Command` + المسافة واكتب `About This Mac`: إن كتب «Apple M1/M2/M3/M4» فأنت على **Apple Silicon** (arm64)، وإن كتب «Intel» فأنت على نسخة **Intel** (x64).
 
-**بعد تنزيل نسخة ماك:** إن كانت النسخة منشورة بلا توقيع Apple Developer، macOS يحجبها عند أول فتح — اضغط بالزر الأيمن على التطبيق ثم **فتح**، أو من الطرفية:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/pdf2md.app
-```
-
-والنسخ الموقّعة بشهادة Apple Developer ID والموثّقة (notarized) تفتح بالضغط المزدوج بلا هذه الخطوة.
+**بعد تنزيل نسخة ماك:** النسخة موقّعة بشهادة Apple Developer ID وموثّقة (notarized) من Apple، فتفتح بالضغط المزدوج كأي تطبيق آخر — بلا خطوة «فتح» بالزر الأيمن ولا أمر `xattr`.
 
 التفاصيل كاملة في [نسخة ماك](#نسخة-ماك).
 
@@ -96,18 +90,24 @@ xattr -dr com.apple.quarantine /Applications/pdf2md.app
 
 افتح الـ DMG، اسحب التطبيق إلى **Applications**، ثم شغّله من مجلّد التطبيقات.
 
-### macOS سيمنع الفتح أول مرة — وهذا طبيعي
+### نسخة ماك موقّعة وموثّقة من Apple
 
-الإصدارات المنشورة حتى الآن **بدون توقيع Apple Developer**، وmacOS يمنع تشغيل أي تطبيق محمّل من الإنترنت لموقّع معروف. لذلك عند أول تشغيل:
+من الإصدار `v1.0.8`، نسخة الماك **موقّعة بشهادة Apple Developer ID وموثّقة (notarized) من Apple**: يفتحها macOS بالضغط المزدوج كأي تطبيق آخر، بلا خطوة «فتح» بالزر الأيمن ولا أمر `xattr`.
 
-1. **اضغط بالزر الأيمن على التطبيق ← فتح** (Open). بعدها يفتح طبيعياً في كل مرة.
-2. أو من الطرفية:
+للتحقق على جهازك:
 
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/pdf2md.app
-   ```
+```bash
+codesign -dv --entitlements - /Applications/pdf2md.app   # الشهادة والصلاحيات
+spctl -a -vvv /Applications/pdf2md.app                   # accepted, source=Notarized Developer ID
+```
 
-خط الإنتاج يدعم الآن التوقيع الرسمي (**Developer ID + notarization**): بعد إضافة شهادة Apple كأسرار في المستودع، تصبح كل الإصدارات الجديدة موقّعة وموثّقة، وتفتح بالضغط المزدوج بلا هذه الخطوة. التفاصيل في [سياسة التوقيع الرقمي](docs/CODE_SIGNING.md).
+الإصدارات الأقدم من `v1.0.8` بلا توقيع Apple، وتحتاج عند أول تشغيل: **اضغط بالزر الأيمن على التطبيق ← فتح**، أو من الطرفية:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/pdf2md.app
+```
+
+التفاصيل في [سياسة التوقيع الرقمي](docs/CODE_SIGNING.md).
 
 ### التحقق من سلامة الملف
 
